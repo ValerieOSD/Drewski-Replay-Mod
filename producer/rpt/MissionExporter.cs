@@ -256,7 +256,7 @@ public sealed partial class MissionExporter {
                 Int(r[1]);Str(r[3]);foreach(var n in Arr(r[4]))Num(n);buildingRows.Add(r);break;
             case "buildingState":
                 if(r.Length!=5)throw new FormatException("Invalid building state");
-                Time(r[1]);Int(r[2]);Str(r[3]);Num(r[4]);buildingRows.Add(r);break;
+                Time(r[1]);Int(r[2]);Str(r[3]);Num(r[4]);if(Str(r[3])!="#damage")buildingRows.Add(r);break;
             case "missionObject":
                 if(r.Length!=8 || !(r[3] is bool))throw new FormatException("Invalid mission object");
                 Str(r[1]);Str(r[2]);
