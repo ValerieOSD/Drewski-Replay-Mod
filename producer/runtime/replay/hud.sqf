@@ -131,13 +131,17 @@ BRP_fnc_labels = {
         _near=[];
         {
             _x params ["_kind","_id","_o"];
-            if (isNull _o || {isObjectHidden _o}) then {continue};
+            if (isNull _o) then {continue};
+            private _visual=_o getVariable ["BRV43_visual",objNull];
+            if (isObjectHidden _o && {isNull _visual}) then {continue};
             private _parent=objectParent _o;
             if (_kind==0 && {((crew _o) findIf {(_x getVariable ["BRP_id",-1])>=0})>=0}) then {continue};
-            private _anchor=if (isNull _parent) then {_o} else {_parent};
+            private _anchor=if (!isNull _visual) then {_visual} else {if (isNull _parent) then {_o} else {_parent}};
             private _d2=(getPosASLVisual _anchor) distanceSqr _origin;
             if (_d2>_radius*_radius) then {continue};
-            private _def=(BRP_context get _id) select 1;
+            private _context=BRP_context getOrDefault [_id,[]];
+            if (count _context!=6) then {continue};
+            private _def=_context select 1;
             if (!isNull _parent && {!(_def param [7,false])}) then {continue};
             _near pushBack [_d2,_id,_o,_anchor,0];
         } forEach BR102_near;
@@ -146,7 +150,7 @@ BRP_fnc_labels = {
         private _groups=createHashMap;
         {
             _x params ["","_id","_o","_anchor"];
-            if (_anchor!=_o) then {
+            if (_anchor!=_o && {_anchor!=(_o getVariable ["BRV43_visual",objNull])}) then {
                 private _key=_anchor getVariable ["BRP_id",-1];
                 private _rows=_groups getOrDefault [_key,[]];
                 _rows pushBack [_id,_forEachIndex];_groups set [_key,_rows];
@@ -161,13 +165,15 @@ BRP_fnc_labels = {
     BR102_pickRows=[];
     {
         _x params ["","_id","_o","_anchor","_offset"];
-        if (isNull _o || {isNull _anchor} || {isObjectHidden _o}) then {continue};
-        private _pos=ASLToAGL ((getPosASLVisual _anchor) vectorAdd [0,0,2]);
+        if (isNull _o) then {continue};
+        private _visual=_o getVariable ["BRV43_visual",objNull];
+        if (!isNull _visual) then {_anchor=_visual} else {if (isObjectHidden _o) then {continue}; _anchor=objectParent _o; if (isNull _anchor) then {_anchor=_o};};
+        private _pos=ASLToAGL ((getPosASLVisual _anchor) vectorAdd [0,0,if (isNull _visual) then {2} else {0.8}]);
         private _screen=worldToScreen _pos;
         if (count _screen!=2) then {continue};
         private _c=BRP_context get _id; if (isNil "_c") then {continue}; private _def=_c select 1;
         private _expired=(_o getVariable ["BRP_dead",false]) && {BRP_time-(_c select 4)>30000};
-        if (count _def>0 && {!_expired}) then {
+        if (count _def>0 && {!_expired || {!isNull _visual}}) then {
             private _color=[[0.4,0.85,1,0.9],[1,0.5,0.38,0.9],[0.58,0.85,0.53,0.9],[0.85,0.8,0.66,0.9]] select (((_def select 6)-1) max 0 min 3);
             if (_id==BRP_selected) then {_color=[1,0.85,0.3,1];};
             private _text=_def select 4;
