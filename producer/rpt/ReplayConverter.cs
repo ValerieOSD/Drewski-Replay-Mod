@@ -179,6 +179,7 @@ public sealed class ReplayConverter {
             r=current.Wire.Decode(r,seq.ToString(CultureInfo.InvariantCulture)+":"+rowIndex.ToString(CultureInfo.InvariantCulture));
             tag=Key(r[0]);
             if(tag=="entity"){r[5]=Text(r[5]);r[6]=Text(r[6]);}
+            else if(tag=="buildingDef" || tag=="buildingState"){if(r.Length!=5){malformed++;continue;}r[3]=Text(r[3]);}
             else if(tag=="missionObject"){if(r.Length!=8){malformed++;continue;}r[1]=Text(r[1]);r[2]=Text(r[2]);}
             else if(tag=="p"){
                 bool valid=r.Length==10;for(int i=1;valid && i<r.Length;i++)valid=Finite(r[i]);
