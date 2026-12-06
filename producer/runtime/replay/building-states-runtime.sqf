@@ -16,7 +16,7 @@ if (fileExists "replay\building-states.sqf") then {
         };
     } forEach _rows;
     {
-        if ((_x select 0)=="buildingState") then {
+        if ((_x select 0)=="buildingState" && {(_x select 3)!="#damage"}) then {
             _x params ["_tag","_t","_id","_name","_value"];
             private _def=_defs getOrDefault [_id,[]];
             if (count _def>0) then {
@@ -34,7 +34,7 @@ if (fileExists "replay\building-states.sqf") then {
 BRV41_fnc_segmentStart={
     params ["_rows","_i","_name"];
     private _t=(_rows select _i) select 0;
-    if (_i==0 || {_name=="#damage"}) exitWith {_t};
+    if (_i==0) exitWith {_t};
     private _prev=(_rows select (_i-1)) select 0;
     _prev max (_t-750)
 };
@@ -44,40 +44,13 @@ BRV41_fnc_segmentStart={
     {BRV41_events pushBack [[_rows,_forEachIndex,_name] call BRV41_fnc_segmentStart,_channel,_forEachIndex];} forEach _rows;
 } forEach BRV4_tracks;
 BRV41_events sort true;
-BRV43_fnc_buildingDamage={
-    params ["_o","_value"];
-    private _ruin=_o getVariable ["BRV43_ruin",objNull];
-    if (_value<1) exitWith {
-        if (!isNull _ruin) then {_ruin hideObject true; _o hideObject (_o getVariable ["BRV43_originalHidden",false]);};
-        // Partial damage is retained as data; do not irreversibly damage the original terrain model.
-    };
-    if (isNull _ruin) then {
-        private _cfg=configFile >> "CfgVehicles" >> typeOf _o;
-        private _class=getText (_cfg >> "DestructionEffects" >> "Ruin1" >> "type");
-        if (!isClass (configFile >> "CfgVehicles" >> _class)) then {
-            {private _candidate=getText (_x >> "type"); if (isClass (configFile >> "CfgVehicles" >> _candidate) && {toLower (configName _x) find "ruin">=0}) exitWith {_class=_candidate};} forEach ("true" configClasses (_cfg >> "DestructionEffects"));
-        };
-        if (isClass (configFile >> "CfgVehicles" >> _class)) then {
-            _ruin=createVehicleLocal [_class,[0,0,0],[],0,"CAN_COLLIDE"];
-            if (!isNull _ruin) then {
-                _ruin enableSimulation false; _ruin allowDamage false;
-                _ruin setVectorDirAndUp [vectorDir _o,vectorUp _o]; _ruin setPosWorld getPosWorld _o;
-                _o setVariable ["BRV43_ruin",_ruin];
-                _o setVariable ["BRV43_originalHidden",isObjectHidden _o];
-            };
-        };
-    };
-    if (!isNull _ruin) then {_o hideObject true; _ruin hideObject false} else {
-        diag_log format ["DREWSKI_BUILDING_STATES|no reversible ruin=%1",typeOf _o];
-    };
-};
 BRV41_fnc_applyBuilding={
     params ["_channel","_i","_time"];
     private _track=BRV4_tracks select _channel;
     _track params ["_o","_name","_rows","_last"];
     if (isNull _o) exitWith {false};
     (_rows select _i) params ["_end","_value"];
-    private _moving=_i>0 && {_name!="#damage"} && {_time<_end};
+    private _moving=_i>0 && {_time<_end};
     if (_moving) then {
         private _start=[_rows,_i,_name] call BRV41_fnc_segmentStart;
         private _from=(_rows select (_i-1)) select 1;
@@ -85,7 +58,7 @@ BRV41_fnc_applyBuilding={
         _value=_from+(_value-_from)*_f;
     };
     if (abs (_value-_last)>0.0001 || {!_moving && {_value!=_last}}) then {
-        if (_name=="#damage") then {[_o,_value] call BRV43_fnc_buildingDamage} else {_o animate [_name,_value,true]};
+        _o animate [_name,_value,true];
         _track set [3,_value];
     };
     _moving
