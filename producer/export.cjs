@@ -64,15 +64,15 @@ async function bakeGroups(raw, staging, groups) {
 function fallsFor(entries) {
     const cues = new Map();
     for (const f of readFalls(entries, unpack)) {
-        const settled = f.clips.find(([t,c]) => t <= f.start + 5000 && c.includes('uncon_anim')) ??
+        const settled = f.recovery ? f.clips[0] : f.clips.find(([t,c]) => t <= f.start + 5000 && c.includes('uncon_anim')) ??
             f.clips.find(([,c]) => c === 'unconscious' || c.includes('incapacitat'));
-        const span = f.stance === 'PRONE' ? 350 : f.stance === 'CROUCH' ? 690 : 850;
-        const hold = settled ? 0 : 360;
+        const span = f.recovery ? 650 : f.stance === 'PRONE' ? 350 : f.stance === 'CROUCH' ? 690 : 850;
+        const hold = settled || f.death ? 0 : 360;
         const end = Math.min(f.end + hold, settled ? Math.max(f.start + span, settled[0]) + 360 : Infinity);
         if (!cues.has(f.id)) cues.set(f.id, []);
-        cues.get(f.id).push([f.start, Number.isFinite(end) ? end : 2147483647, span, f.from, settled?.[1] || 'UnconsciousReviveDefault', hold]);
+        cues.get(f.id).push([f.start, Number.isFinite(end) ? end : 2147483647, span, f.from, settled?.[1] || (f.death ? 'DeadState' : 'UnconsciousReviveDefault'), hold, f.recovery ? 'recovery' : f.death ? 'death' : 'down']);
     }
-    return [...cues];
+    return [...cues].map(([id,rows])=>[id,rows.sort((a,b)=>a[0]-b[0])]);
 }
 
 function qualityWarnings(quality, messages) {
