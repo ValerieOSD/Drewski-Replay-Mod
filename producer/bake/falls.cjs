@@ -14,11 +14,17 @@ function readVisuals(entries,unpack) {
         const anim=String(v[4]).toLowerCase(),down=v[0]&&(v[5]===true||v[2]==="INCAPACITATED"),old=last.get(id),mounted=v[10]>=0;
         let fall=live.get(id);
         if(fall&&(!down||mounted||!v[0])){fall.end=t;live.delete(id);fall=null}
+        if(!v[0] && old?.alive && !old.down && !old.mounted && !mounted){
+            falls.push({id,start:t,end:t+900,from:old.anim,stance:old.stance,clips:[],death:true});
+        }
         if(down&&!mounted&&old&&old.alive&&!old.down&&!old.mounted){
             fall={id,name:ids.get(id),start:t,end:Infinity,from:old.anim,stance:old.stance,clips:[]};
             live.set(id,fall);falls.push(fall)
         }
         if(fall&&fall.clips.at(-1)?.[1]!==anim)fall.clips.push([t,anim]);
+        if(old && old.alive && v[0] && old.down && !down && !mounted){
+            falls.push({id,start:t,end:t+700,from:old.anim,stance:old.stance,clips:[[t,anim]],recovery:true});
+        }
         last.set(id,{down,alive:v[0],mounted,anim,stance:v[3]});
     }
     for(let i=0;i<chunks;i++){
@@ -31,7 +37,12 @@ function readVisuals(entries,unpack) {
         const ev=p[6][0]==='F362'?p[6][2].map(r=>r[1]):p[6];
         for(const [,r] of ev){const [tag,t,id]=r;if(tag==='e')reg(r);
           if(tag==='s'&&r[3]===0)apply(id,t,refs.get(r[4]));
-          if(tag==='g'||tag==='k'||(tag==='a'&&!r[3])){const f=live.get(id);if(f)f.end=t;live.delete(id);last.delete(id)}
+          if(tag==='k'||(tag==='a'&&!r[3])){
+            const old=last.get(id),f=live.get(id);if(f)f.end=t;live.delete(id);
+            if(old?.alive&&!old.down&&!old.mounted){falls.push({id,start:t,end:t+900,from:old.anim,stance:old.stance,clips:[],death:true});}
+            if(old)last.set(id,{...old,alive:false});
+          }
+          if(tag==='g'){const f=live.get(id);if(f)f.end=t;live.delete(id);last.delete(id)}
         }
     }
     return falls
