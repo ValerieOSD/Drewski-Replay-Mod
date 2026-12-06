@@ -1,51 +1,160 @@
-// All times are match milliseconds. Scrubbing evaluates the same collapse as playback.
+// V4.5 diagnostic build: set false to disable profiling.
+BRV44_profile=false;
+// Native local physics on a disposable visual proxy. The replay actor remains alive.
 DR365_falls=createHashMapFromArray (parseSimpleArray loadFile "replay\fall-cues.sqf");
-DR365_fnc_fallPose={
-    params ["_actor","_id","_a","_b","_f"];
-    private _cues=DR365_falls get _id;
-    if (isNil "_cues" || {!isNull objectParent _actor} || {_actor getVariable ["BRP_dead",false]}) exitWith {false};
-    private _i=[_cues,BRP_time] call BR116_fnc_lastRow;
-    if (_i<0) exitWith {false};
-    (_cues select _i) params ["_start","_end","_duration","_from","_ground","_handoff"];
-    if (BRP_time>=_end) exitWith {false};
-        if (!BRP_playing && {_actor getVariable ["DR365_pauseStamp",-1]!=BRP_time}) then {
-        _actor setVariable ["DR365_pauseStamp",BRP_time];
-        _actor setVariable ["DR365_warmUntil",diag_frameNo+3];
-    };
-    private _age=BRP_time-_start;
-    private _u=(_age/_duration) min 1;
-    private _w=_u*_u*(3-2*_u);
-    private _out=if (_handoff<=0) then {1} else {((_end-BRP_time)/_handoff) min 1};
-    _out=_out*_out*(3-2*_out);
-    private _states=configFile >> (_actor getVariable ["BRP_moves","CfgMovesMaleSdr"]) >> "States";
-    if (!isClass (_states >> _ground)) then {_ground="UnconsciousReviveDefault"};
-    if (_out<1 || {_u<1 && {!isClass (_states >> _from)}}) then {
-        [_actor,_a,_b,_f] call BRP_fnc_animate;
-    };
-    _actor setAnimSpeedCoef 0;
-    if (_u<1 && {isClass (_states >> _from)}) then {
-        // Recover the departure phase from the recorded animation track even on a seek.
-        private _phase=0;
-        private _g=floor ((_start-1)/240000);
-        if (_g>=0 && {_g<BRP_bakeGroups}) then {
-            [_g] call BR117_fnc_loadMoves;
-            private _pair=(BR117_pages get _g) getOrDefault [_id,[]];
-            if (count _pair>0) then {
-                private _moves=_pair select 0;
-                private _mi=[_moves,_start-1] call BR116_fnc_lastRow;
-                if (_mi>=0) then {_phase=[_moves select _mi,_start-1] call BR116_fnc_nativePhase};
+BRV41_proxies=createHashMap;
+BRV45_fnc_proxyVisible={
+    params ["_id"];
+    private _e=BRV41_proxies getOrDefault [_id,[]];
+    count _e>0 && {count (_e param [11,[]])==0}
+};
+BRV45_fnc_verifyIdentity={
+    params ["_o"];
+    private _wanted=_o getVariable ["BRP_face",""];
+    if (_wanted!="" && {face _o!=_wanted}) then {_o setFace _wanted};
+    private _voice=_o getVariable ["BRP_speaker",""];
+    if (_voice!="" && {speaker _o!=_voice}) then {_o setSpeaker _voice};
+};
+// Snapshot before createUnit: class init handlers may randomize the new unit.
+BRV44_fnc_appearance={
+    params ["_proxy","_look"];
+    _look params ["_loadout","_face","_speaker","_name","_glasses","_textures","_materials","_weapon"];
+    _proxy setUnitLoadout [_loadout,false];
+    _proxy setFace _face; _proxy setSpeaker _speaker; _proxy setName _name;
+    removeGoggles _proxy;
+    if (_glasses!="") then {_proxy addGoggles _glasses};
+    {_proxy setObjectTexture [_forEachIndex,_x]} forEach _textures;
+    {_proxy setObjectMaterial [_forEachIndex,_x]} forEach _materials;
+    if (_weapon!="") then {_proxy selectWeapon _weapon};
+};
+BRV44_fnc_support={
+    params ["_pos","_proxy","_actor"];
+    private _top=_pos vectorAdd [0,0,0.65];
+    private _bottom=_pos vectorAdd [0,0,-1.2];
+    private _hits=lineIntersectsSurfaces [_top,_bottom,_proxy,_actor,true,8,"GEOM","NONE"];
+    private _z=getTerrainHeightASL _pos;
+    {if (((_x select 1) select 2)>0.45 && {((_x select 0) select 2)<=(_pos select 2)+0.35}) then {_z=_z max ((_x select 0) select 2)}} forEach _hits;
+    _z
+};
+BRV41_fnc_removeFall={
+    params ["_id"];
+    private _entry=BRV41_proxies getOrDefault [_id,[]];
+    if (count _entry==0) exitWith {};
+    _entry params ["_actor","_proxy"];
+    deleteVehicle _proxy;
+    if (!isNull _actor) then {_actor setVariable ["BRV43_visual",objNull];};
+    if (!isNull _actor) then {_actor hideObject (_actor getVariable ["BRP_recordedHidden",false]); _actor setVariable ["BRP_poseTime",-1]; _actor setVariable ["BRV42_hiddenPosition",[]];};
+    BRV41_proxies deleteAt _id;
+    BR90_labelsDue=-1;
+};
+// Keep the native corpse for the entire recorded down/dead interval.
+// Freeze only after a conservative settling test; never replace its pose on a timer.
+BRV41_fnc_fallCleanup={
+    {
+        private _id=_x;
+        private _entry=BRV41_proxies get _id;
+        _entry params ["_actor","_proxy","_start","_end","_last","_born","_quiet","_settled","_next","_anchor"];
+        private _down=(_actor getVariable ["BRP_dead",false]) || {_actor getVariable ["BRV42_down",false]};
+        if (isNull _actor || {isNull _proxy} || {BRP_time<_last} || {BRP_loading && {!BRP_streaming}} || {!_down} || {!isNull objectParent _actor} || {_actor getVariable ["BRP_recordedHidden",false]}) then {
+            [_id] call BRV41_fnc_removeFall;
+        } else {
+            _entry set [4,BRP_time];
+            private _pending=_entry param [11,[]];
+            if (count _pending>0) then {
+                if (BRP_playing && {diag_frameNo>=(_pending select 1)}) then {
+                    [_proxy,_pending select 0] call BRV44_fnc_appearance;
+                    _proxy setPosWorld (_pending select 2);
+                    _proxy setVectorDirAndUp (_pending select 3);
+                    _proxy switchMove (_pending select 4);
+                    _proxy enableSimulation true; _proxy allowDamage true;
+                    _proxy setDamage 1;
+                    // Enforce eyewear once more after death event handlers.
+                    removeGoggles _proxy;
+                    private _g=(_pending select 0) select 4;
+                    if (_g!="") then {_proxy addGoggles _g};
+                    _proxy setFace ((_pending select 0) select 1);
+                    _actor hideObject true;
+                    _proxy hideObject false;
+                    _actor setVariable ["BRV43_visual",_proxy];
+                    BR90_labelsDue=-1;
+                    _entry set [11,[]]; _entry set [5,diag_tickTime];
+                    _entry set [12,diag_tickTime+1];
+                };
+                if (count (_entry select 11)>0) then {continue};
+            };
+            private _run=BRP_playing && {!_settled} && {!(_actor getVariable ["BR102_asleep",false])};
+            if (simulationEnabled _proxy != _run) then {_proxy enableSimulation _run};
+            if (_run && {diag_tickTime>=_next}) then {
+                _entry set [8,diag_tickTime+0.25];
+                private _pos=getPosWorld _proxy;
+                // Detect crossing a previously observed supporting surface, not just terrain.
+                private _oldSupport=_entry param [13,-1e9];
+                private _safe=_entry param [14,_anchor];
+                private _ground=getTerrainHeightASL _pos;
+                private _crossed=(_pos select 2)<_ground-0.35 || {(_pos distance2D _safe)<0.8 && {(_pos select 2)<_oldSupport-0.45}};
+                if (_crossed) then {
+                    private _restore=+_safe;
+                    _restore set [2,(_restore select 2) max (_ground+0.15)];
+                    _proxy setPosWorld _restore; _proxy setVelocity [0,0,0];
+                    _proxy enableSimulation false; _entry set [7,true];
+                    _entry set [9,_restore];
+                    continue;
+                };
+                private _support=[_pos,_proxy,_actor] call BRV44_fnc_support;
+                _entry set [13,_support]; _entry set [14,+_pos];
+                if (diag_tickTime<(_entry param [12,0])) then {
+                    private _look=_entry select 15;
+                    if (goggles _proxy!=(_look select 4)) then {removeGoggles _proxy; if ((_look select 4)!="") then {_proxy addGoggles (_look select 4)}};
+                    if (face _proxy!=(_look select 1)) then {_proxy setFace (_look select 1)};
+                };
+                if (diag_tickTime-_born>5 && {vectorMagnitude velocity _proxy<0.035} && {_pos distance _anchor<0.025}) then {
+                    _quiet=_quiet+1;
+                } else {_quiet=0};
+                _entry set [6,_quiet]; _entry set [9,_pos];
+                if (_quiet>=8 && {missionNamespace getVariable ["BRV42_freezeSettled",true]}) then {_entry set [7,true]; _proxy enableSimulation false};
             };
         };
-        _actor switchMove [_from,_phase,_out,false];
-    };
-    _actor switchMove [_ground,0,_w*_out,false];
-    if (_out>0.99) then {_actor switchGesture ["",0,1,false]};
+    } forEach keys BRV41_proxies;
+};
+DR365_fnc_fallPose={
+    params ["_actor","_id","_a","_b","_f"];
+    if (!isNil {BRV41_proxies get _id}) exitWith {true};
+    if (!BRP_playing || {BRP_loading} || {!isNull objectParent _actor} || {_actor getVariable ["BRP_recordedHidden",false]}) exitWith {false};
+    private _cues=DR365_falls get _id;
+    if (isNil "_cues") exitWith {false};
+    private _i=[_cues,BRP_time] call BR116_fnc_lastRow;
+    if (_i<0) exitWith {false};
+    (_cues select _i) params ["_start","_end","_duration","_from","_ground","_handoff",["_kind",""]];
+    private _age=BRP_time-_start;
+    // Never launch a fresh fall when seeking into an already downed actor.
+    if (!((_actor getVariable ["BRP_dead",false]) || {_actor getVariable ["BRV42_down",false]}) || {_kind=="recovery"} || {_age>250} || {_actor getVariable ["BRV41_fallStamp",-1]==_start} || {(_actor getVariable ["BRP_poseTime",-1])<0} || {(_actor getVariable ["BRP_poseTime",-1])>=_start}) exitWith {false};
+    _actor setVariable ["BRV41_fallStamp",_start];
+    [_actor] call BRV45_fnc_verifyIdentity;
+    private _look=[getUnitLoadout _actor,face _actor,speaker _actor,name _actor,goggles _actor,getObjectTextures _actor,getObjectMaterials _actor,currentWeapon _actor];
+    private _pos=getPosWorld _actor;
+    private _orientation=[vectorDir _actor,vectorUp _actor];
+    private _proxy=(group _actor) createUnit [typeOf _actor,ASLToAGL getPosASL _actor,[],0,"CAN_COLLIDE"];
+    if (isNull _proxy) exitWith {false};
+    _proxy hideObject true; _proxy allowDamage false;
+    _proxy disableAI "ALL"; _proxy enableAI "ANIM"; _proxy setCaptive true;
+    _proxy enableSimulation false;
+    [_proxy,_look] call BRV44_fnc_appearance;
+    _proxy setPosWorld _pos;
+    _proxy setVectorDirAndUp _orientation;
+    _proxy disableCollisionWith _actor;
+    _proxy setAnimSpeedCoef 1;
+    // Keep the original visible and frozen until the proxy is ready.
+    _actor setVariable ["BRV43_visual",objNull];
+    _actor enableSimulation false; _actor setVariable ["BRP_simActive",false];
+    private _support=[_pos,_proxy,_actor] call BRV44_fnc_support;
+    BRV41_proxies set [_id,[_actor,_proxy,_start,_end,BRP_time,diag_tickTime,0,false,diag_tickTime+0.25,_pos,[],[_look,diag_frameNo+2,_pos,_orientation,_from],0,_support,_pos,_look]];
     true
 };
 
 BRP_fnc_payload = {params ["_ref"]; BRP_payloads getOrDefault [_ref,[]]};
 BRP_fnc_destroyActor = {
     params ["_id"];
+    [_id] call BRV41_fnc_removeFall;
     private _o = BRP_actors getOrDefault [_id,objNull];
     if (!isNull _o) then {
         if (!(_o isKindOf "CAManBase")) then {[_o] call BRP_fnc_stopPowertrain;} else {[_o] call BRP_fnc_releasePowerDriver;};
@@ -176,10 +285,14 @@ BRP_fnc_visual = {
         _dead = _dead || {!(_v select 0)};
         _o setVariable ["BRP_recordedHidden",_v select 21];
         private _visual=_o getVariable ["BRP_vehicleVisual",objNull];
-        _o hideObject ((_v select 21) || {!isNull _visual});
+        _o hideObject ((_v select 21) || {!isNull _visual} || {[_id] call BRV45_fnc_proxyVisible});
         if (!isNull _visual) then {_visual hideObject (_v select 21);};
         if (_o isKindOf "CAManBase") then {
-            private _face = _v param [25,""]; if (_face!="" && {_face!=(_o getVariable ["BRP_face",""])}) then {_o setFace _face; _o setVariable ["BRP_face",_face];};
+            private _face = _v param [25,""]; if (_face!="") then {
+                if (_face!=(_o getVariable ["BRP_face",""])) then {_o setVariable ["BRV45_identityUntil",diag_tickTime+3]; _o setVariable ["BRV45_identityDue",0]};
+                _o setVariable ["BRP_face",_face];
+                if (face _o!=_face) then {_o setFace _face};
+            };
             private _speaker = _v param [26,""]; if (_speaker!="" && {_speaker!=(_o getVariable ["BRP_speaker",""])}) then {_o setSpeaker _speaker; _o setVariable ["BRP_speaker",_speaker];};
             private _weapon = _v select 12;
             // A selection request is an animation trigger, not a harmless state setter.
@@ -227,7 +340,7 @@ BRP_fnc_visual = {
             };
             _o setPilotLight (!_dead && {_v select 18}); _o setCollisionLight (!_dead && {_v select 19});
         };
-    } else {_o hideObject (!isNull (_o getVariable ["BRP_vehicleVisual",objNull]));};
+    } else {_o hideObject (!isNull (_o getVariable ["BRP_vehicleVisual",objNull]) || {[_id] call BRV45_fnc_proxyVisible});};
     if (_o isKindOf "CAManBase") then {
         private _anim = if (count _v >= 23) then {_v select 4} else {"AmovPercMstpSnonWnonDnon"};
         // Prefer the actual recorded pose, including modded incapacitation animations.
@@ -250,6 +363,7 @@ BRP_fnc_visual = {
     if (_dead && {(_c select 4)<0}) then {_c set [4,BRP_time];};
     if (!_dead) then {_c set [4,-1];};
     _o setVariable ["BRP_dead",_dead];
+    _o setVariable ["BRV42_down",count _v>=23 && {(_v select 5) isEqualTo true || {(_v select 2)=="INCAPACITATED"}}];
 };
 BRP_fnc_loadout = {
     params ["_id"];
@@ -360,6 +474,11 @@ BRP_fnc_applyEnvironment = {
     };
 };
 BRP_fnc_renderActors = {
+    private _profile=missionNamespace getVariable ["BRV44_profile",false];
+    private _t0=diag_tickTime;
+    private _t1=diag_tickTime;
+    call BRV41_fnc_fallCleanup;
+    private _t2=diag_tickTime;
     // Membership changes invalidate this order; avoid sorting every display frame.
     if (isNil "BRP_renderOrder") then {
         BRP_renderOrder=[];
@@ -370,24 +489,37 @@ BRP_fnc_renderActors = {
     private _now=diag_tickTime;
     // Full-rate nearby, selected and telephoto subjects. Distant small infantry
     // update their skeletons in six staggered slots. Translation stays at render rate.
-    private _detailDistance=850/(BRP_fov max 0.06);
+    private _detailDistance=((missionNamespace getVariable ["BRV45_detailDistance",100]) * (0.75/(BRP_fov max 0.06))) max 60 min 300;
+    private _animMs=0; private _aimMs=0; private _moveMs=0; private _vehicleMs=0; private _poseCount=0; private _skipped=0;
     private _detailSq=_detailDistance*_detailDistance;
     {
         private _id = _x select 1;
         private _o = _x select 2;
         if (isNull _o) then {continue};
         private _man = (_x select 0)==1;
-        private _updatePose=true;
-        if (_man && {BRP_playing} && {!BRP_loading} && {!(_x select 4)} && {(_x select 3)>_detailSq} && {(_o getVariable ["BRP_poseTime",-1])>=0}) then {
-            private _slot=floor (_now*18+(_id mod 6)/6);
-            _updatePose=(_o getVariable ["BR102_detailSlot",-1])!=_slot;
-            if (_updatePose) then {_o setVariable ["BR102_detailSlot",_slot]};
+        private _updatePose=true; private _updateAim=true;
+        if (_man && {_now<(_o getVariable ["BRV45_identityUntil",0])} && {_now>=(_o getVariable ["BRV45_identityDue",0])}) then {
+            [_o] call BRV45_fnc_verifyIdentity;
+            _o setVariable ["BRV45_identityDue",_now+0.25];
         };
+        // Keep selected and very close subjects at render rate. Stagger other
+        // skeletal corrections; native animation and translation remain active.
+        if (_man && {BRP_playing} && {!BRP_loading} && {!(_x select 4)} && {(_o getVariable ["BRP_poseTime",-1])>=0}) then {
+            private _closeSq=(_detailDistance*0.35)^2;
+            private _d2=_x select 3;
+            if (_d2>_detailSq) then {private _aimSlot=floor (_now*12+(_id mod 6)/6); _updateAim=_aimSlot!=(_o getVariable ["BRV46_aimSlot",-1]); if (_updateAim) then {_o setVariable ["BRV46_aimSlot",_aimSlot]};};
+            private _hz=if (_d2<=_closeSq) then {0} else {if (_d2<=_detailSq) then {20} else {if (_d2<=4*_detailSq) then {12} else {8}}};
+            private _signature=[_o getVariable ["BRP_animation",""],_o getVariable ["BRP_gesture",""],_o getVariable ["BRP_animationStart",-1],_o getVariable ["BRP_gestureStart",-1],_o getVariable ["BRP_dead",false],_o getVariable ["BRV42_down",false],objectParent _o,BRP_rate];
+            private _slot=if (_hz==0) then {-1} else {floor (_now*_hz+(_id mod 12)/12)};
+            _updatePose=_hz==0 || {_slot!=(_o getVariable ["BR102_detailSlot",-2])} || {!(_signature isEqualTo (_o getVariable ["BRV46_poseSignature",[]]))};
+            if (_updatePose) then {_o setVariable ["BR102_detailSlot",_slot]; _o setVariable ["BRV46_poseSignature",_signature]};
+        };
+        if (_man && {!BRP_playing || {BRP_loading} || {_x select 4}}) then {_o setVariable ["BRV46_poseSignature",[]];};
         private _track = BRP_tracks getOrDefault [_id,[[],0]];
         private _samples = _track select 0;
         private _freeze=diag_frameNo>(_o getVariable ["DR365_warmUntil",-1]) && {!BRP_playing} && {!BRP_loading} && {(_o getVariable ["BRP_poseTime",-1])==BRP_time};
         if (_man) then {
-            if (!_freeze && {!(_o getVariable ["BRP_simActive",false])}) then {
+            if (!_freeze && {!(_id in BRV41_proxies)} && {!(_o getVariable ["BRP_simActive",false])}) then {
                 _o enableSimulation true; _o enableAI "ANIM"; _o setVariable ["BRP_simActive",true];
             };
         };
@@ -399,7 +531,22 @@ BRP_fnc_renderActors = {
             private _b = _samples select ((_index+1) min (count _samples-1));
             private _gap = (_b select 1)-(_a select 1);
             private _f = if (_gap > 0 && {_gap <= 2000}) then {((BRP_time-(_a select 1))/_gap) max 0 min 1} else {0};
-            if (_man && {_updatePose || {isNull objectParent _o}}) then {if !([_o,_id,_a,_b,_f] call DR365_fnc_fallPose) then {[_o,_a,_b,_f] call BRP_fnc_animate;};};
+            private _falling=false;
+            if (_man && {_id in BRV41_proxies}) then {
+                private _entry=BRV41_proxies get _id;
+                private _recorded=if (count _a>=12) then {_a select 11} else {[_a select 3] call BRP_fnc_worldPosition};
+                private _base=_entry param [10,[]];
+                if (count _base==0) then {_entry set [10,+_recorded]} else {
+                    if (_recorded distance _base>2.5) then {[_id] call BRV41_fnc_removeFall; _o setVariable ["BRV41_fallStamp",BRP_time]; _o enableSimulation true; _o setVariable ["BRP_simActive",true];};
+                };
+            };
+            if (_man && {_id in DR365_falls || {_id in BRV41_proxies}}) then {_falling=[_o,_id,_a,_b,_f] call DR365_fnc_fallPose;};
+            if (_falling) then {_o setVariable ["BRP_poseTime",BRP_time]; continue};
+            if (_man && {!_falling} && {_updatePose}) then {
+                private _pt=if (_profile) then {diag_tickTime} else {0};
+                [_o,_a,_b,_f] call BRP_fnc_animate;
+                if (_profile) then {_animMs=_animMs+diag_tickTime-_pt; _poseCount=_poseCount+1};
+            };
             if (isNull objectParent _o) then {
             private _dir = (_a select 4) vectorAdd (((_b select 4) vectorDiff (_a select 4)) vectorMultiply _f);
             private _up = (_a select 5) vectorAdd (((_b select 5) vectorDiff (_a select 5)) vectorMultiply _f);
@@ -408,6 +555,7 @@ BRP_fnc_renderActors = {
             private _right=_dir vectorCrossProduct _up;
             if (vectorMagnitude _right > 0.01) then {_up=vectorNormalized (_right vectorCrossProduct _dir);};
             if (!(_man)) then {
+                private _pt=if (_profile) then {diag_tickTime} else {0};
                 private _curve=[];
                 if (missionNamespace getVariable ["BRP_vehicleSmooth",true]) then {
                     _curve=[_o,_samples,_index,_f,_gap] call BRP_fnc_vehicleCurve;
@@ -416,14 +564,27 @@ BRP_fnc_renderActors = {
                 };
                 _o setVariable ["BRP_vehiclePose",_curve];
                 [_id,_o,_a,_b,_f] call BRP_fnc_vehicle;
+                if (_profile) then {_vehicleMs=_vehicleMs+diag_tickTime-_pt};
             };
-            [_o,_a,_b,_f,_gap,_dir,_up] call BRP_fnc_placeActor;
+            // Only throttle identical stationary world transforms for distant infantry.
+            // Refresh periodically to correct engine drift; always commit on seeks.
+            private _stationary=_man && {BRP_playing} && {!BRP_loading} && {!(_x select 4)} && {(_x select 3)>(_detailDistance*0.35)^2} && {count _a>=12} && {count _b>=12} && {(_a select 11) isEqualTo (_b select 11)} && {(_a select 4) isEqualTo (_b select 4)} && {(_a select 5) isEqualTo (_b select 5)} && {vectorMagnitude (_a select 6)<0.01} && {vectorMagnitude (_b select 6)<0.01};
+            private _key=if (_stationary) then {[_a select 11,_dir,_up]} else {[]};
+            if (!_stationary || {!(_key isEqualTo (_o getVariable ["BRV45_transform",[]]))} || {_now>=(_o getVariable ["BRV45_transformDue",0])} || {(_o getVariable ["BRP_poseTime",-1])<0}) then {
+                private _pt=if (_profile) then {diag_tickTime} else {0};
+                [_o,_a,_b,_f,_gap,_dir,_up] call BRP_fnc_placeActor;
+                _o setVariable ["BRV45_transform",_key];
+                _o setVariable ["BRV45_transformDue",_now+0.15];
+                if (_profile) then {_moveMs=_moveMs+diag_tickTime-_pt};
+            } else {_skipped=_skipped+1};
             if (!(_man)) then {[_o] call BRP_fnc_vehicleDestruction;};
-            if (_man && {_updatePose} && {!(_o getVariable ["BRP_dead",false])}) then {
+            if (_man && {!_falling} && {_updateAim} && {!(_o getVariable ["BRP_dead",false])}) then {
                 private _eye=(_a select 7) vectorAdd (((_b select 7) vectorDiff (_a select 7)) vectorMultiply _f);
                 private _wa=_a param [9,_a select 7]; private _wb=_b param [9,_b select 7];
                 private _weapon=_wa vectorAdd ((_wb vectorDiff _wa) vectorMultiply _f);
+                private _pt=if (_profile) then {diag_tickTime} else {0};
                 [_o,_weapon,_eye] call BRP_fnc_aimPose;
+                if (_profile) then {_aimMs=_aimMs+diag_tickTime-_pt};
             };
         } else {
             if (!_updatePose) then {continue};
@@ -447,5 +608,20 @@ BRP_fnc_renderActors = {
         };
         _o setVariable ["BRP_poseTime",BRP_time];
     } forEach BR102_near;
+    if (_profile && {BRP_playing}) then {
+        private _stats=missionNamespace getVariable ["BRV45_stats",[0,0,0,0,diag_tickTime,0,0,0,0,0,0]];
+        { _stats set [_forEachIndex+5,(_stats select (_forEachIndex+5))+_x] } forEach [_animMs,_aimMs,_moveMs,_vehicleMs,_poseCount,_skipped];
+        _stats set [0,(_stats select 0)+1];
+        _stats set [1,(_stats select 1)+(_t1-_t0)];
+        _stats set [2,(_stats select 2)+(_t2-_t1)];
+        _stats set [3,(_stats select 3)+(diag_tickTime-_t2)];
+        if (diag_tickTime-(_stats select 4)>=5) then {
+            private _n=_stats select 0;
+            diag_log format ["BRV44_PROFILE frames=%1 buildingMs=%2 ragdollMs=%3 actorsMs=%4 near=%5 proxies=%6 fps=%7",_n,1000*(_stats select 1)/_n,1000*(_stats select 2)/_n,1000*(_stats select 3)/_n,count BR102_near,count BRV41_proxies,diag_fps];
+            diag_log format ["BRV45_DETAIL animationMs=%1 aimMs=%2 movementMs=%3 vehicleMs=%4 posesPerFrame=%5 skippedTransformsPerFrame=%6 detailM=%7",1000*(_stats select 5)/_n,1000*(_stats select 6)/_n,1000*(_stats select 7)/_n,1000*(_stats select 8)/_n,(_stats select 9)/_n,(_stats select 10)/_n,_detailDistance];
+            _stats=[0,0,0,0,diag_tickTime,0,0,0,0,0,0];
+        };
+        missionNamespace setVariable ["BRV45_stats",_stats];
+    };
 };
 
