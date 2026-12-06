@@ -11,6 +11,7 @@ waitUntil {sleep 0.05; !isNull player && {!isNull findDisplay 46}};
 call compile preprocessFileLineNumbers "replay\read117.sqf";
 BRP_manifest = parseSimpleArray loadFile "replay\manifest.sqf";
 if (!(count BRP_manifest in [10,11]) || {(BRP_manifest select 0) != 1} || {toLower (BRP_manifest select 1) != toLower worldName}) exitWith {hint "Drewski Replay Mod: missing/unsupported replay data or wrong terrain.";};
+BRV4_objects=[];
 // Optional static scenery; older recordings contain an empty or absent snapshot.
 if (fileExists "replay\mission-objects.sqf") then {
     private _rows = parseSimpleArray (["mission-objects.sqf"] call BR116_fnc_readPage);
@@ -52,6 +53,7 @@ if (fileExists "replay\mission-objects.sqf") then {
             _o setObjectScale _scale;
             _o setVectorDirAndUp [_dir,_up];
             _o setPosWorld _pos;
+            BRV4_objects pushBack _o;
             _made = _made + 1;
         } else {diag_log format ["DREWSKI_MISSION_OBJECTS|missing=%1|%2",_class,_model];};
         };
@@ -67,6 +69,7 @@ BRP_duration = BRP_manifest select 3;
 BRP_interval = BRP_manifest select 4;
 BRP_origin = [BRP_manifest select 7] call BRP_fnc_worldPosition;
 diag_log format ["Drewski Replay Mod coordinate reference: %1; origin ASL: %2; terrain ASL: %3",BRP_positionReference,BRP_origin,getTerrainHeightASL BRP_origin];
+call compile preprocessFileLineNumbers "replay\building-states-runtime.sqf";
 BRP_time = 0; BRP_rates=[0.1,0.25,0.5,1,2,4]; BRP_rate = 1; BRP_timeRemainder=0; BRP_playing = false; BRP_loading = true; BRP_running = true;
 BRP_hud = true; BRP_cursor = false; BRP_selected = -1; BRP_follow = -1;
 BRP_context = createHashMap; BRP_actors = createHashMap; BRP_tracks = createHashMap; BRP_payloads = createHashMap;
@@ -112,6 +115,8 @@ call compile preprocessFileLineNumbers "replay\portrait-ui.sqf";
 call compile preprocessFileLineNumbers "replay\aim.sqf";
 call compile preprocessFileLineNumbers "replay\view-range.sqf";
 call compile preprocessFileLineNumbers "replay\actors.sqf";
+BRV4_fnc_renderActorsBase=BRP_fnc_renderActors;
+BRP_fnc_renderActors={call BRV4_fnc_buildingFrame; call BRV4_fnc_renderActorsBase;};
 call compile preprocessFileLineNumbers "replay\transitions.sqf";
 call compile preprocessFileLineNumbers "replay\animation.sqf";
 call compile preprocessFileLineNumbers "replay\powertrain.sqf";
