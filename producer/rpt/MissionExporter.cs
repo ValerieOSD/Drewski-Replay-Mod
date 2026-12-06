@@ -29,6 +29,7 @@ public sealed partial class MissionExporter {
     readonly Dictionary<string,Assembly> fragments=new Dictionary<string,Assembly>();
     readonly List<object> page=new List<object>();
     readonly List<string> warnings=new List<string>();
+    readonly List<object> buildingRows=new List<object>();
     readonly List<object> missionObjects=new List<object>();
     readonly HashSet<string> classes=new HashSet<string>();
     string temp,spool,states,world,mission;
@@ -250,6 +251,12 @@ public sealed partial class MissionExporter {
         }
         if(!header)throw new FormatException("AAR header missing");
         switch(tag){
+            case "buildingDef":
+                if(r.Length!=5 || !(r[2] is bool) || Arr(r[4]).Length!=3)throw new FormatException("Invalid building definition");
+                Int(r[1]);Str(r[3]);foreach(var n in Arr(r[4]))Num(n);buildingRows.Add(r);break;
+            case "buildingState":
+                if(r.Length!=5)throw new FormatException("Invalid building state");
+                Time(r[1]);Int(r[2]);Str(r[3]);Num(r[4]);buildingRows.Add(r);break;
             case "missionObject":
                 if(r.Length!=8 || !(r[3] is bool))throw new FormatException("Invalid mission object");
                 Str(r[1]);Str(r[2]);
@@ -325,6 +332,7 @@ public sealed partial class MissionExporter {
             foreach(var writer in writers.Values)writer.Dispose();writers.Clear();FlushPage();
             Data(Path.Combine(temp,"replay","state-layouts.sqf"),channelLayouts.ToArray());
             Data(Path.Combine(temp,"replay","mission-objects.sqf"),missionObjects.ToArray());
+            Data(Path.Combine(temp,"replay","building-states.sqf"),buildingRows.ToArray());
             incomplete+=fragments.Count;fragments.Clear();
             if(recoveredFragmentTimes>0)warnings.Add("Recovered legacy rounded state-fragment timestamps: "+recoveredFragmentTimes+". Used exact timestamp from matching revision fragments; payload unchanged.");
             if(incomplete>0)warnings.Add("Incomplete state revisions: "+incomplete+". Affected state may be missing.");
