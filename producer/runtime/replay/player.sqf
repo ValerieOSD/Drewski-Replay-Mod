@@ -281,8 +281,7 @@ BRP_fnc_loadTime = {
         _data params ["_start","_baseline","_environment","_events","_ahead"];
         BR92_bursts=_prepared select 6; BRP_fxPaths=_prepared select 4; BRP_traceBuckets=_prepared select 5;
         private _oldContext=BRP_context;
-        // Manual seeks rebuild puppets so future equipment, animation and light state cannot leak backward.
-        if (!_advance) then {{[_x] call BRP_fnc_destroyActor;} forEach keys BRP_actors;};
+        // Keep existing models until the destination context is fully reduced.
         BRP_payloads=_payloads; BRP_context=createHashMap;
         {
             _y params ["_id","_def","_pose","_refs","_deathTime","_dead"];
@@ -293,7 +292,7 @@ BRP_fnc_loadTime = {
         };
         BR90_clipCache=createHashMap;
         BRP_tracks=_prepared select 1; BRP_vehicleTracks=_prepared select 2; BRP_clipTracks=_prepared select 3;
-        {if (isNil {BRP_context get _x}) then {[_x] call BRP_fnc_destroyActor;};} forEach keys BRP_actors;
+        if (_advance) then {{if (isNil {BRP_context get _x}) then {[_x] call BRP_fnc_destroyActor;};} forEach keys BRP_actors;};
         [_environment] call BRP_fnc_environment;
         BRP_events=_events; BRP_eventIndex=0; BRP_time=_target; BRP_chunk=_index;
         private _yieldAt=diag_tickTime+0.003;
@@ -315,6 +314,31 @@ BRP_fnc_loadTime = {
                     if (BRP_eventIndex mod 64==0 && {diag_tickTime>=_yieldAt}) then {call _checkSeek; sleep 0.001; _yieldAt=diag_tickTime+0.003;};
                 };
             };
+        };
+        call _checkSeek;
+        if (!_advance) then {
+            {
+                private _id=_x;
+                private _old=_oldContext getOrDefault [_id,[]];
+                private _new=BRP_context getOrDefault [_id,[]];
+                if (count _new!=6 || {count (_new select 1)==0} || {count (_new select 2)==0} || {count _old==6 && {((_old select 1) param [3,""])!=((_new select 1) param [3,""])}}) then {
+                    [_id] call BRP_fnc_destroyActor;
+                } else {
+                    private _o=BRP_actors get _id;
+                    if (!isNil "BRV41_fnc_removeFall") then {[_id] call BRV41_fnc_removeFall;};
+                    [_o] call BRP_fnc_restoreMagazine;
+                    _o setVariable ["BRP_loadoutKey",[]];
+                    _o setVariable ["BRV41_fallStamp",-1];
+                    _o setVariable ["BRP_poseTime",-1];
+                    _o setVariable ["BRP_vehicleFilterState",[]];
+                    _o setVariable ["BRP_vehicleCurve",[]];
+                    _o setVariable ["BR102_proxy",nil];
+                    _o setVariable ["BRP_powerNext",-1];
+                    _o setVariable ["BRP_weaponRequest",["",-1]];
+                    _o setVariable ["BRP_destructionFX",false];
+                };
+            } forEach (keys BRP_actors);
+            BR90_labelsDue=-1;
         };
         // Vehicles first, then people; seat restoration is deferred until all exist.
         {
@@ -353,8 +377,9 @@ BRP_fnc_loadTime = {
         call _checkSeek;
         if (_advance) then {BRP_loading=false;};
         BR102_due=-1;
+        if (!_advance && {!isNil "BRV4_lastTime"}) then {BRV4_lastTime=-1;};
         call BRP_fnc_renderActors;
-        if (!_advance) then {
+        if (!_advance && {count _oldContext==0}) then {
             private _subject=BRP_actors getOrDefault [BRP_selected,objNull];
             if (!isNull _subject) then {
                 private _until=diag_tickTime+0.6; private _frame=diag_frameNo; private _last=-1;
