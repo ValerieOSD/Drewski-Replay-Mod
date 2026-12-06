@@ -239,7 +239,7 @@ if (isServer) then {
                 if (_seen getOrDefault [_key,false]) exitWith {};
                 _seen set [_key,true];
                 private _names = (animationNames _o) select {private _n=toLower _x; (["door","gate","shutter","hatch"] findIf {_n find _x >= 0}) >= 0};
-                if (count _names == 0 && {!(_o isKindOf "House") && {!(_o isKindOf "Building")}}) exitWith {};
+                if (count _names == 0) exitWith {};
                 private _id = count _tracks;
                 if (["buildingDef",_id,_terrain,toArray _model,_pos] call BAR_fnc_emit) then {
                     _tracks pushBack [_o,_names,createHashMap];
@@ -262,12 +262,12 @@ if (isServer) then {
                         private _t=(call BAR_fnc_ms) max 0;
                         {
                             private _name=_x;
-                            private _value=if (_name=="#damage") then {damage _o} else {_o animationPhase _name};
+                            private _value=_o animationPhase _name;
                             _value=round (_value*1000)/1000;
                             if (abs (_value-(_last getOrDefault [_name,-100]))>=0.005) then {
                                 if (["buildingState",_t,_id,toArray _name,_value] call BAR_fnc_emit) then {_last set [_name,_value];};
                             };
-                        } forEach (_names+["#damage"]);
+                        } forEach _names;
                     };
                     if (_id mod 64==0) then {sleep 0.001;};
                 } forEach _tracks;
