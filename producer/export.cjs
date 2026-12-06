@@ -100,7 +100,7 @@ async function build(rawMission, source, destination, staging, session) {
     const raw = path.join(rawMission,'replay');
     const groups = Math.max(1,Math.ceil(report.durationMs/240000));
     await bakeGroups(raw,staging,groups);
-    const entries = filesIn(raw,'replay\\').filter(e => /^replay\\(?:chunks\\|state-blocks\\|manifest\.sqf$|state-layouts\.sqf$|mission-objects\.sqf$)/.test(e.name));
+    const entries = filesIn(raw,'replay\\').filter(e => /^replay\\(?:chunks\\|state-blocks\\|manifest\.sqf$|state-layouts\.sqf$|mission-objects\.sqf$|building-states\.sqf$)/.test(e.name));
     const generated = [];
     for (const name of ['replay\\manifest.sqf','replay\\state-layouts.sqf']) {
         const index = entries.findIndex(e => e.name === name);
