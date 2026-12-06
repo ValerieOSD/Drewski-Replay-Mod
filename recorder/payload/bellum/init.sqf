@@ -224,6 +224,57 @@ if (isServer) then {
             diag_log format ["DREWSKI_HIDDEN_TERRAIN|captured=%1|failed=%2|complete=%3|tiles=%4/%5|elapsedSeconds=%6",_count,_failed,_tilesDone == _side*_side,_tilesDone,_side*_side,(diag_tickTime - _started) toFixed 2];
         };
     };
+    // V4: independent, change-only building tracks. Each channel is small enough for RPT transport.
+    if (missionNamespace getVariable ["BAR_recordBuildingStates",true]) then {
+        [] spawn {
+            private _tracks = [];
+            private _seen = createHashMap;
+            private _register = {
+                params ["_o","_terrain"];
+                if (isNull _o || {isObjectHidden _o} || {isSimpleObject _o}) exitWith {};
+                private _model = (getModelInfo _o) param [1,""];
+                if (_model == "" || {count _model > 256}) exitWith {};
+                private _pos = getPosWorld _o;
+                private _key = str [_terrain,_model,_pos];
+                if (_seen getOrDefault [_key,false]) exitWith {};
+                _seen set [_key,true];
+                private _names = (animationNames _o) select {private _n=toLower _x; (["door","gate","shutter","hatch"] findIf {_n find _x >= 0}) >= 0};
+                if (count _names == 0 && {!(_o isKindOf "House") && {!(_o isKindOf "Building")}}) exitWith {};
+                private _id = count _tracks;
+                if (["buildingDef",_id,_terrain,toArray _model,_pos] call BAR_fnc_emit) then {
+                    _tracks pushBack [_o,_names,createHashMap];
+                };
+            };
+            {if (!(_x isKindOf "AllVehicles")) then {[_x,false] call _register;};} forEach (allMissionObjects "All");
+            // Discover terrain near actors, not the entire world on every sample.
+            private _nextSurvey = 0;
+            while {BAR_running} do {
+                if (diag_tickTime >= _nextSurvey) then {
+                    private _tiles = createHashMap;
+                    {private _p=getPosWorld _x; private _k=str [floor ((_p select 0)/250),floor ((_p select 1)/250)]; _tiles set [_k,_p];} forEach allUnits;
+                    { {[_x,true] call _register;} forEach (nearestTerrainObjects [_y,["HOUSE","BUILDING","WALL","FENCE"],350,false,true]); sleep 0.001;} forEach _tiles;
+                    _nextSurvey=diag_tickTime+3;
+                };
+                {
+                    _x params ["_o","_names","_last"];
+                    private _id=_forEachIndex;
+                    if (!isNull _o) then {
+                        private _t=(call BAR_fnc_ms) max 0;
+                        {
+                            private _name=_x;
+                            private _value=if (_name=="#damage") then {damage _o} else {_o animationPhase _name};
+                            _value=round (_value*1000)/1000;
+                            if (abs (_value-(_last getOrDefault [_name,-100]))>=0.005) then {
+                                if (["buildingState",_t,_id,toArray _name,_value] call BAR_fnc_emit) then {_last set [_name,_value];};
+                            };
+                        } forEach (_names+["#damage"]);
+                    };
+                    if (_id mod 64==0) then {sleep 0.001;};
+                } forEach _tracks;
+                sleep 0.2;
+            };
+        };
+    };
     [] execVM "bellum\server.sqf";
     if (BAR_recordReplayState) then {[] execVM "bellum\replay-server.sqf";};
     if (BAR_browserExport && {BAR_mapReference isEqualType "" && {count BAR_mapReference == 64}}) then {
